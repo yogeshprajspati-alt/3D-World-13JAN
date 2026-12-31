@@ -1,5 +1,21 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { RESERVED_BLOCKS, FOREST_BLOCKS, SCENIC_BLOCKS } from './Landmarks.js';
+
+function isReservedBlock(cx, cz) {
+  return (
+    RESERVED_BLOCKS.some((b) => b.x === cx && b.z === cz) ||
+    FOREST_BLOCKS.some((b) => b.x === cx && b.z === cz) ||
+    SCENIC_BLOCKS.some((b) => b.x === cx && b.z === cz)
+  );
+}
+
+function isNatureOrScenicBlock(cx, cz) {
+  return (
+    FOREST_BLOCKS.some((b) => b.x === cx && b.z === cz) ||
+    SCENIC_BLOCKS.some((b) => b.x === cx && b.z === cz)
+  );
+}
 
 export const COLLISION_GROUPS = {
   WORLD: 1,
@@ -26,14 +42,22 @@ export class World {
     this.buildingBoxes = [];
     this.sidewalkNodes = [];
     this.lampHeadMaterial = null;
+    this.lampGlowMaterial = null;
     this.windowMaterial = null;
+    this.beaconTipMaterial = null;
     this.sunLight = null;
     this.hemiLight = null;
     this.ambientLight = null;
     this.skyColor = new THREE.Color('#6bc4ff');
     this.fog = null;
+    this.clouds = [];
+    this.starsMat = null;
+    this.celestialDisc = null;
+    this.celestialMat = null;
+    this.skyMat = null;
 
     this._buildLightsAndSky();
+    this._buildSkyDecor();
     this._buildGroundAndRoads();
     this._buildSidewalksAndWaypoints();
     this._buildBuildings();
@@ -45,13 +69,13 @@ export class World {
 
   _buildLightsAndSky() {
     this.scene.background = this.skyColor.clone();
-    this.fog = new THREE.FogExp2('#6bc4ff', 0.0032);
+    this.fog = new THREE.FogExp2('#8bd8ff', 0.0028);
     this.scene.fog = this.fog;
 
-    this.ambientLight = new THREE.AmbientLight('#ffffff', 0.45);
+    this.ambientLight = new THREE.AmbientLight('#ffffff', 0.5);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight('#bfe6ff', '#4b5563', 0.75);
+    this.hemiLight = new THREE.HemisphereLight('#d6f0ff', '#4b5563', 0.8);
     this.hemiLight.position.set(0, 80, 0);
     this.scene.add(this.hemiLight);
 
@@ -68,6 +92,132 @@ export class World {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
+  }
+
+  _buildSkyDecor() {
+    // Gradient Sky Dome
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: new THREE.Color('#38bdf8') },
+        horizonColor: { value: new THREE.Color('#bae6fd') },
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = normalize(vWorldPos).y;
+          float t = pow(clamp(h, 0.0, 1.0), 0.55);
+          gl_FragColor = vec4(mix(horizonColor, topColor, t), 1.0);
+        }
+      `,
+    });
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(370, 24, 16), this.skyMat);
+    this.scene.add(skyDome);
+
+    // Sun / Moon disc
+    this.celestialMat = new THREE.MeshBasicMaterial({ color: '#fef08a', fog: false });
+    this.celestialDisc = new THREE.Mesh(new THREE.SphereGeometry(11, 16, 12), this.celestialMat);
+    this.scene.add(this.celestialDisc);
+
+    // Twinkling stars (visible at dusk & night)
+    const starCount = 280;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.44;
+      const r = 340;
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.cos(phi) + 10;
+      starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    this.starsMat = new THREE.PointsMaterial({
+      color: '#fef9c3',
+      size: 2.2,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Points(starGeo, this.starsMat));
+
+    // Secret "P ♥" constellation in the northern night sky
+    const constellCoords = [
+      // Letter 'P'
+      [-34, 104], [-34, 113], [-34, 122], [-34, 131], [-34, 140],
+      [-26, 140], [-19, 137], [-17, 131], [-19, 125], [-26, 122],
+    ];
+    for (let i = 0; i < 16; i++) {
+      const t = (i / 16) * Math.PI * 2;
+      const hx = 16 * Math.pow(Math.sin(t), 3);
+      const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      constellCoords.push([18 + hx * 1.15, 122 + hy * 1.15]);
+    }
+    const cPos = new Float32Array(constellCoords.length * 3);
+    constellCoords.forEach(([cx, cy], idx) => {
+      cPos[idx * 3] = cx;
+      cPos[idx * 3 + 1] = cy;
+      cPos[idx * 3 + 2] = -245;
+    });
+    const cGeo = new THREE.BufferGeometry();
+    cGeo.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+    this.constellationMat = new THREE.PointsMaterial({
+      color: '#f9a8d4',
+      size: 4.5,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+    });
+    this.scene.add(new THREE.Points(cGeo, this.constellationMat));
+
+    // Fluffy drifting low-poly clouds
+    const cloudMat = new THREE.MeshLambertMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.9,
+    });
+    this.cloudMat = cloudMat;
+    const puffGeo = new THREE.DodecahedronGeometry(3.4, 1);
+
+    for (let i = 0; i < 14; i++) {
+      const cg = new THREE.Group();
+      const puffs = 3 + (i % 2);
+      for (let p = 0; p < puffs; p++) {
+        const mesh = new THREE.Mesh(puffGeo, cloudMat);
+        mesh.position.set((p - 1) * 3.8, (p % 2) * 1.1, (Math.random() - 0.5) * 1.8);
+        const s = p === 1 ? 1.25 : 0.85;
+        mesh.scale.set(s * 1.2, s * 0.72, s);
+        cg.add(mesh);
+      }
+      const x = (Math.random() - 0.5) * 290;
+      const y = 62 + Math.random() * 20;
+      const z = (Math.random() - 0.5) * 290;
+      cg.position.set(x, y, z);
+      this.scene.add(cg);
+      this.clouds.push({ group: cg, speed: 1.6 + Math.random() * 1.8 });
+    }
+  }
+
+  updateEnvironment(dt) {
+    for (const c of this.clouds) {
+      c.group.position.x += c.speed * dt;
+      if (c.group.position.x > 165) {
+        c.group.position.x = -165;
+      }
+    }
   }
 
   /**
@@ -87,35 +237,75 @@ export class World {
       45
     );
 
-    const noonSky = new THREE.Color('#6ec6ff');
-    const sunsetSky = new THREE.Color('#ff8c61');
-    const nightSky = new THREE.Color('#0f172a');
+    const noonTop = new THREE.Color('#2596f3');
+    const noonHorizon = new THREE.Color('#bae6fd');
+    const sunsetTop = new THREE.Color('#6d28d9');
+    const sunsetHorizon = new THREE.Color('#fb7185');
+    const nightTop = new THREE.Color('#090d24');
+    const nightHorizon = new THREE.Color('#231b4d');
 
-    const targetSky = new THREE.Color().lerpColors(nightSky, noonSky, dayFactor);
-    targetSky.lerp(sunsetSky, sunsetFactor * 0.65);
+    const topCol = new THREE.Color().lerpColors(nightTop, noonTop, dayFactor);
+    topCol.lerp(sunsetTop, sunsetFactor * 0.72);
 
-    this.scene.background.copy(targetSky);
-    this.fog.color.copy(targetSky);
+    const horizonCol = new THREE.Color().lerpColors(nightHorizon, noonHorizon, dayFactor);
+    horizonCol.lerp(sunsetHorizon, sunsetFactor * 0.78);
 
-    this.sunLight.intensity = THREE.MathUtils.lerp(0.28, 1.5, dayFactor);
+    if (this.skyMat) {
+      this.skyMat.uniforms.topColor.value.copy(topCol);
+      this.skyMat.uniforms.horizonColor.value.copy(horizonCol);
+    }
+
+    this.scene.background.copy(horizonCol);
+    this.fog.color.copy(horizonCol);
+
+    if (this.celestialDisc) {
+      const skyY = sunHeight > -0.15 ? sunHeight * 165 + 45 : -sunHeight * 145 + 35;
+      const skyX = sunHeight > -0.15 ? Math.sin(angle) * 220 : -Math.sin(angle) * 190;
+      this.celestialDisc.position.set(skyX, Math.max(25, skyY), -210);
+      if (this.celestialMat) {
+        const sunCol = new THREE.Color('#fef08a').lerp(new THREE.Color('#fb923c'), sunsetFactor * 0.7);
+        const moonCol = new THREE.Color('#e0f2fe');
+        this.celestialMat.color.copy(sunHeight > -0.15 ? sunCol : moonCol);
+      }
+    }
+
+    const nightGlow = THREE.MathUtils.clamp(1 - dayFactor * 1.4, 0, 1);
+    if (this.starsMat) {
+      this.starsMat.opacity = Math.max(0, nightGlow * 0.92 + sunsetFactor * 0.15);
+    }
+    if (this.constellationMat) {
+      this.constellationMat.opacity = Math.max(0, nightGlow * 0.95);
+    }
+    if (this.cloudMat) {
+      this.cloudMat.opacity = THREE.MathUtils.lerp(0.28, 0.9, dayFactor);
+      const cloudTint = new THREE.Color('#ffffff').lerp(new THREE.Color('#fda4af'), sunsetFactor * 0.55);
+      this.cloudMat.color.copy(cloudTint);
+    }
+
+    this.sunLight.intensity = THREE.MathUtils.lerp(0.32, 1.5, dayFactor);
     const noonSunColor = new THREE.Color('#fff7e0');
     const sunsetSunColor = new THREE.Color('#ff7b3b');
-    const moonColor = new THREE.Color('#93c5fd');
+    const moonColor = new THREE.Color('#a5b4fc');
     this.sunLight.color
       .copy(moonColor)
       .lerp(noonSunColor, dayFactor)
       .lerp(sunsetSunColor, sunsetFactor * 0.7);
 
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.35, 0.8, dayFactor);
-    this.ambientLight.intensity = THREE.MathUtils.lerp(0.32, 0.48, dayFactor);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.42, 0.85, dayFactor);
+    this.ambientLight.intensity = THREE.MathUtils.lerp(0.36, 0.52, dayFactor);
 
-    // Glow street lights & building windows as dusk/night arrives
-    const nightGlow = THREE.MathUtils.clamp(1 - dayFactor * 1.4, 0, 1);
+    // Glow street lights, building windows, and rooftop beacons as dusk/night arrives
     if (this.lampHeadMaterial) {
-      this.lampHeadMaterial.emissiveIntensity = 0.25 + nightGlow * 2.2;
+      this.lampHeadMaterial.emissiveIntensity = 0.25 + nightGlow * 2.4;
+    }
+    if (this.lampGlowMaterial) {
+      this.lampGlowMaterial.opacity = nightGlow * 0.34;
     }
     if (this.windowMaterial) {
-      this.windowMaterial.emissiveIntensity = 0.08 + nightGlow * 0.95;
+      this.windowMaterial.emissiveIntensity = 0.08 + nightGlow * 1.05;
+    }
+    if (this.beaconTipMaterial) {
+      this.beaconTipMaterial.emissiveIntensity = 0.35 + nightGlow * 2.2;
     }
 
     const label = dayFactor > 0.65 ? 'DAY' : sunsetFactor > 0.3 ? 'SUNSET' : 'NIGHT';
@@ -125,7 +315,7 @@ export class World {
   _buildGroundAndRoads() {
     // Visual asphalt ground covering entire city + margin
     const groundGeo = new THREE.PlaneGeometry(340, 340);
-    const groundMat = new THREE.MeshLambertMaterial({ color: '#2b303a' });
+    const groundMat = new THREE.MeshLambertMaterial({ color: '#222733' });
     const groundMesh = new THREE.Mesh(groundGeo, groundMat);
     groundMesh.rotation.x = -Math.PI / 2;
     groundMesh.receiveShadow = true;
@@ -173,6 +363,28 @@ export class World {
     dashMatrices.forEach((m, i) => dashMesh.setMatrixAt(i, m));
     dashMesh.instanceMatrix.needsUpdate = true;
     this.scene.add(dashMesh);
+
+    // Warm golden avenue edge accents along central x=0 and z=0 boulevards
+    const aveGeo = new THREE.PlaneGeometry(0.22, 34);
+    const aveMat = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.72 });
+    const aveMatrices = [];
+    for (const bc of blockCenters) {
+      for (const side of [-5.8, 5.8]) {
+        dummy.position.set(side, 0.022, bc);
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.updateMatrix();
+        aveMatrices.push(dummy.matrix.clone());
+
+        dummy.position.set(bc, 0.022, side);
+        dummy.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+        dummy.updateMatrix();
+        aveMatrices.push(dummy.matrix.clone());
+      }
+    }
+    const aveMesh = new THREE.InstancedMesh(aveGeo, aveMat, aveMatrices.length);
+    aveMatrices.forEach((m, i) => aveMesh.setMatrixAt(i, m));
+    aveMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(aveMesh);
 
     // Crosswalk zebra stripes at every intersection edge
     const stripeGeo = new THREE.PlaneGeometry(0.9, 2.8);
@@ -347,6 +559,9 @@ export class World {
 
     for (const cx of blockCenters) {
       for (const cz of blockCenters) {
+        if (isReservedBlock(cx, cz)) {
+          continue; // reserved for custom drive-up story landmark
+        }
         // Leave one central-ish corner park on a couple blocks for variety
         for (const ox of subOffsets) {
           for (const oz of subOffsets) {
@@ -395,6 +610,18 @@ export class World {
     const winInst = new THREE.InstancedMesh(winGeo, this.windowMaterial, maxWindowBands);
     let winCount = 0;
 
+    // 4. Instanced rooftop spires + night skyline beacon tips on tall buildings
+    const spireGeo = new THREE.CylinderGeometry(0.08, 0.18, 3.8, 6);
+    const spireInst = new THREE.InstancedMesh(spireGeo, roofMat, buildings.length);
+    const tipGeo = new THREE.SphereGeometry(0.28, 6, 6);
+    this.beaconTipMaterial = new THREE.MeshStandardMaterial({
+      color: '#f472b6',
+      emissive: '#ec4899',
+      emissiveIntensity: 0.4,
+    });
+    const tipInst = new THREE.InstancedMesh(tipGeo, this.beaconTipMaterial, buildings.length);
+    let spireCount = 0;
+
     const dummy = new THREE.Object3D();
     const colorObj = new THREE.Color();
 
@@ -411,6 +638,18 @@ export class World {
       dummy.scale.set(b.w * 0.86, 0.6, b.d * 0.86);
       dummy.updateMatrix();
       roofInst.setMatrixAt(i, dummy.matrix);
+
+      if (b.h > 24) {
+        dummy.position.set(b.x, b.h + 2.6, b.z);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        spireInst.setMatrixAt(spireCount, dummy.matrix);
+
+        dummy.position.set(b.x, b.h + 4.55, b.z);
+        dummy.updateMatrix();
+        tipInst.setMatrixAt(spireCount, dummy.matrix);
+        spireCount++;
+      }
 
       // Window bands along height
       const floors = Math.min(6, Math.floor(b.h / 4.8));
@@ -450,9 +689,16 @@ export class World {
     winInst.count = winCount;
     winInst.instanceMatrix.needsUpdate = true;
 
+    spireInst.count = spireCount;
+    spireInst.instanceMatrix.needsUpdate = true;
+    tipInst.count = spireCount;
+    tipInst.instanceMatrix.needsUpdate = true;
+
     this.scene.add(bInst);
     this.scene.add(roofInst);
     this.scene.add(winInst);
+    this.scene.add(spireInst);
+    this.scene.add(tipInst);
   }
 
   _buildTrees() {
@@ -461,8 +707,11 @@ export class World {
 
     for (const cx of blockCenters) {
       for (const cz of blockCenters) {
-        // Place low-poly trees at inner sidewalk corners (away from road edge)
-        const d = 14.5;
+        if (isReservedBlock(cx, cz)) {
+          continue; // keep landmark entrances & camera sightlines clear
+        }
+        // Place low-poly trees at inner plaza edge so sidewalks stay wide and clear to drive
+        const d = 13.9;
         treePositions.push({ x: cx - d, z: cz, s: 1.0 });
         treePositions.push({ x: cx + d, z: cz, s: 0.92 });
         treePositions.push({ x: cx, z: cz - d, s: 1.08 });
@@ -470,27 +719,40 @@ export class World {
       }
     }
 
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.2, 6);
+    const trunkGeo = new THREE.CylinderGeometry(0.22, 0.32, 2.1, 6);
     const trunkMat = new THREE.MeshLambertMaterial({ color: '#78350f' });
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treePositions.length);
     trunkInst.castShadow = true;
 
-    const crownGeo = new THREE.ConeGeometry(1.55, 3.6, 6);
-    const crownMat = new THREE.MeshLambertMaterial({ color: '#22c55e' });
-    const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, treePositions.length);
-    crownInst.castShadow = true;
+    // Two-tier vibrant stylized evergreen crowns
+    const crownLowerGeo = new THREE.ConeGeometry(1.6, 2.7, 7);
+    const crownUpperGeo = new THREE.ConeGeometry(1.12, 2.2, 7);
+    const crownMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+    const crownLowerInst = new THREE.InstancedMesh(crownLowerGeo, crownMat, treePositions.length);
+    const crownUpperInst = new THREE.InstancedMesh(crownUpperGeo, crownMat, treePositions.length);
+    crownLowerInst.castShadow = true;
+    crownUpperInst.castShadow = true;
 
+    const greens = ['#22c55e', '#10b981', '#34d399', '#16a34a'];
+    const cColor = new THREE.Color();
     const dummy = new THREE.Object3D();
     treePositions.forEach((t, i) => {
-      dummy.position.set(t.x, 1.1 * t.s + 0.14, t.z);
+      dummy.position.set(t.x, 1.05 * t.s + 0.14, t.z);
       dummy.scale.set(t.s, t.s, t.s);
       dummy.rotation.set(0, i * 0.7, 0);
       dummy.updateMatrix();
       trunkInst.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(t.x, 3.3 * t.s + 0.14, t.z);
+      cColor.set(greens[i % greens.length]);
+      dummy.position.set(t.x, 2.85 * t.s + 0.14, t.z);
       dummy.updateMatrix();
-      crownInst.setMatrixAt(i, dummy.matrix);
+      crownLowerInst.setMatrixAt(i, dummy.matrix);
+      crownLowerInst.setColorAt(i, cColor);
+
+      dummy.position.set(t.x, 4.15 * t.s + 0.14, t.z);
+      dummy.updateMatrix();
+      crownUpperInst.setMatrixAt(i, dummy.matrix);
+      crownUpperInst.setColorAt(i, cColor);
 
       // Small static trunk collider so trees feel solid without blocking wide sidewalks
       const trunkBody = new CANNON.Body({
@@ -499,15 +761,19 @@ export class World {
         collisionFilterGroup: COLLISION_GROUPS.WORLD,
         collisionFilterMask: COLLISION_GROUPS.CAR | COLLISION_GROUPS.RAGDOLL,
       });
-      trunkBody.addShape(new CANNON.Cylinder(0.35, 0.35, 3.0, 6));
+      trunkBody.addShape(new CANNON.Cylinder(0.22, 0.22, 3.0, 6));
       trunkBody.position.set(t.x, 1.5, t.z);
       this.physicsWorld.addBody(trunkBody);
     });
 
     trunkInst.instanceMatrix.needsUpdate = true;
-    crownInst.instanceMatrix.needsUpdate = true;
+    crownLowerInst.instanceMatrix.needsUpdate = true;
+    crownUpperInst.instanceMatrix.needsUpdate = true;
+    if (crownLowerInst.instanceColor) crownLowerInst.instanceColor.needsUpdate = true;
+    if (crownUpperInst.instanceColor) crownUpperInst.instanceColor.needsUpdate = true;
     this.scene.add(trunkInst);
-    this.scene.add(crownInst);
+    this.scene.add(crownLowerInst);
+    this.scene.add(crownUpperInst);
   }
 
   _buildStreetLights() {
@@ -516,6 +782,9 @@ export class World {
 
     for (const cx of blockCenters) {
       for (const cz of blockCenters) {
+        if (isNatureOrScenicBlock(cx, cz)) {
+          continue; // Forest, Carnival & Fountain Park use custom ambient lighting
+        }
         const d = 16.8;
         lights.push({ x: cx - d, z: cz - 8, rotY: 0 });
         lights.push({ x: cx + d, z: cz + 8, rotY: Math.PI });
@@ -540,6 +809,18 @@ export class World {
     });
     const headInst = new THREE.InstancedMesh(headGeo, this.lampHeadMaterial, lights.length);
 
+    // Warm streetlamp glow cone at night
+    const glowGeo = new THREE.ConeGeometry(2.6, 5.0, 10, 1, true);
+    this.lampGlowMaterial = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const glowInst = new THREE.InstancedMesh(glowGeo, this.lampGlowMaterial, lights.length);
+
     const dummy = new THREE.Object3D();
     lights.forEach((l, i) => {
       dummy.position.set(l.x, 2.74, l.z);
@@ -557,14 +838,21 @@ export class World {
       dummy.position.set(l.x - dirX * 0.85, 5.15, l.z - dirZ * 0.85);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(l.x - dirX * 0.85, 2.6, l.z - dirZ * 0.85);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      glowInst.setMatrixAt(i, dummy.matrix);
     });
 
     poleInst.instanceMatrix.needsUpdate = true;
     armInst.instanceMatrix.needsUpdate = true;
     headInst.instanceMatrix.needsUpdate = true;
+    glowInst.instanceMatrix.needsUpdate = true;
     this.scene.add(poleInst);
     this.scene.add(armInst);
     this.scene.add(headInst);
+    this.scene.add(glowInst);
   }
 
   _buildRamps() {

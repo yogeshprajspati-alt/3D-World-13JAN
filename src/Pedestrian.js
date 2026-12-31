@@ -26,49 +26,87 @@ const LIMB_LOCAL_POS = {
   rightLeg: new THREE.Vector3(0.13, 0.36, 0),
 };
 
-let sharedDeepakLabelMat = null;
-function getDeepakLabelMaterial() {
-  if (sharedDeepakLabelMat) return sharedDeepakLabelMat;
+function createNameTagMaterial({ width, height, bgColor, borderColor, font, text }) {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 80;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    const padX = 12;
+    const padY = 10;
+    const rectW = width - padX * 2;
+    const rectH = height - padY * 2;
+    ctx.fillStyle = bgColor;
     ctx.beginPath();
-    ctx.roundRect(14, 12, 228, 56, 28);
+    ctx.roundRect(padX, padY, rectW, rectH, rectH / 2);
     ctx.fill();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = '#facc15';
+    ctx.strokeStyle = borderColor;
     ctx.stroke();
 
-    ctx.font = '900 34px "Trebuchet MS", system-ui, sans-serif';
+    ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#fef08a';
-    ctx.fillText('Deepak', 128, 41);
+    ctx.fillText(text, width / 2, height / 2 + 1);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  sharedDeepakLabelMat = new THREE.SpriteMaterial({
+  return new THREE.SpriteMaterial({
     map: tex,
     transparent: true,
     depthWrite: false,
   });
+}
+
+let sharedDeepakLabelMat = null;
+function getDeepakLabelMaterial() {
+  if (!sharedDeepakLabelMat) {
+    sharedDeepakLabelMat = createNameTagMaterial({
+      width: 256,
+      height: 80,
+      bgColor: 'rgba(15, 23, 42, 0.82)',
+      borderColor: '#facc15',
+      font: '900 34px "Trebuchet MS", system-ui, sans-serif',
+      text: 'Deepak',
+    });
+  }
   return sharedDeepakLabelMat;
 }
 
+let sharedPartyLabelMat = null;
+function getPartyLabelMaterial() {
+  if (!sharedPartyLabelMat) {
+    sharedPartyLabelMat = createNameTagMaterial({
+      width: 320,
+      height: 88,
+      bgColor: 'rgba(88, 28, 135, 0.9)',
+      borderColor: '#fde047',
+      font: '900 32px "Trebuchet MS", system-ui, sans-serif',
+      text: '🥳 Party Deepak',
+    });
+  }
+  return sharedPartyLabelMat;
+}
+
 class Pedestrian {
-  constructor(scene, physicsWorld, worldMaterial, sidewalkNodes, buildingBoxes) {
+  constructor(scene, physicsWorld, worldMaterial, sidewalkNodes, buildingBoxes, options = {}) {
     this.scene = scene;
     this.physicsWorld = physicsWorld;
     this.worldMaterial = worldMaterial;
     this.sidewalkNodes = sidewalkNodes;
     this.buildingBoxes = buildingBoxes || [];
 
-    this.state = 'walk'; // 'walk' | 'flee' | 'ragdoll'
-    this.walkSpeed = 2.1 + Math.random() * 1.1;
-    this.fleeSpeed = 5.4 + Math.random() * 1.1;
+    this.isParty = Boolean(options.isParty);
+    this.partyIndex = options.partyIndex ?? -1;
+    this.partyHome = options.homePos ? options.homePos.clone() : null;
+    this.cheerTarget = null;
+    this.cheerCenter = null;
+    this.inactive = false;
+
+    this.state = 'walk'; // 'walk' | 'flee' | 'cheer' | 'ragdoll'
+    this.walkSpeed = 1.55 + Math.random() * 0.65;
+    this.fleeSpeed = 2.55 + Math.random() * 0.65;
     this.animTime = Math.random() * 10;
 
     this.currentNode = null;
@@ -77,12 +115,16 @@ class Pedestrian {
     this.laneOffset = new THREE.Vector3((Math.random() - 0.5) * 1.5, 0, (Math.random() - 0.5) * 1.5);
 
     this.ragdollTimer = 0;
-    this.ragdollDuration = 5.0;
+    this.ragdollDuration = 4.2;
     this.ragdollBodies = [];
     this.ragdollConstraints = [];
 
     this._buildVisuals();
-    this.respawn(null);
+    if (this.isParty && this.partyHome) {
+      this.spawnAtPartyHome();
+    } else {
+      this.respawn(null);
+    }
   }
 
   _buildVisuals() {
@@ -110,15 +152,57 @@ class Pedestrian {
     hair.position.set(0, 0.14, 0);
     this.parts.head.add(hair);
 
+    // Party hat & golden beacon for Party Deepak targets
+    if (this.isParty) {
+      const hatMat = new THREE.MeshLambertMaterial({ color: '#ec4899' });
+      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.42, 8), hatMat);
+      hat.position.set(0, 0.36, 0);
+      this.parts.head.add(hat);
+
+      const pomMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+      const pom = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 6), pomMat);
+      pom.position.set(0, 0.58, 0);
+      this.parts.head.add(pom);
+
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.partyRing = new THREE.Mesh(new THREE.RingGeometry(1.4, 1.85, 24), ringMat);
+      this.partyRing.rotation.x = -Math.PI / 2;
+      this.partyRing.position.y = -0.08;
+      this.rig.add(this.partyRing);
+
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: '#f472b6',
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      this.partyBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.65, 1.15, 26, 12, 1, true),
+        beamMat
+      );
+      this.partyBeam.position.y = 13;
+      this.rig.add(this.partyBeam);
+    }
+
     Object.values(this.parts).forEach((mesh) => {
       mesh.castShadow = true;
       this.rig.add(mesh);
     });
 
-    // Overhead "Deepak" nametag
-    this.nameSprite = new THREE.Sprite(getDeepakLabelMaterial());
-    this.nameSprite.position.set(0, 2.15, 0);
-    this.nameSprite.scale.set(1.45, 0.45, 1);
+    // Overhead nametag
+    this.nameSprite = new THREE.Sprite(
+      this.isParty ? getPartyLabelMaterial() : getDeepakLabelMaterial()
+    );
+    this.nameSprite.position.set(0, this.isParty ? 2.45 : 2.15, 0);
+    this.nameSprite.scale.set(this.isParty ? 1.95 : 1.45, this.isParty ? 0.54 : 0.45, 1);
     this.rig.add(this.nameSprite);
 
     this._resetRigLocalTransforms();
@@ -149,24 +233,42 @@ class Pedestrian {
     }
   }
 
+  spawnAtPartyHome() {
+    if (!this.partyHome) return;
+    this._cleanupRagdollPhysics();
+    this._resetRigLocalTransforms();
+    this._setOpacity(1);
+    this.inactive = false;
+    this.cheerTarget = null;
+    this.cheerCenter = null;
+    this.ragdollGroup.visible = false;
+    this.rig.visible = true;
+    this.state = 'walk';
+    this.ragdollTimer = 0;
+    this.rig.position.set(this.partyHome.x, 0.14, this.partyHome.z);
+  }
+
   respawn(carPos) {
     this._cleanupRagdollPhysics();
     this._resetRigLocalTransforms();
     this._setOpacity(1);
 
+    this.inactive = false;
+    this.cheerTarget = null;
+    this.cheerCenter = null;
     this.ragdollGroup.visible = false;
     this.rig.visible = true;
     this.state = 'walk';
     this.ragdollTimer = 0;
 
-    // Pick a sidewalk node at least 35m away from the car if possible
+    // Pick a sidewalk node at least 14m away from the car so nearby Deepaks are easy to spot
     let chosen = this.sidewalkNodes[Math.floor(Math.random() * this.sidewalkNodes.length)];
     if (carPos) {
       for (let tries = 0; tries < 15; tries++) {
         const cand = this.sidewalkNodes[Math.floor(Math.random() * this.sidewalkNodes.length)];
         const dx = cand.x - carPos.x;
         const dz = cand.z - carPos.z;
-        if (dx * dx + dz * dz > 35 * 35) {
+        if (dx * dx + dz * dz > 14 * 14) {
           chosen = cand;
           break;
         }
@@ -312,6 +414,8 @@ class Pedestrian {
   }
 
   update(dt, carPos, carSpeed) {
+    if (this.inactive) return;
+
     if (this.state === 'ragdoll') {
       this.ragdollTimer += dt;
 
@@ -333,21 +437,81 @@ class Pedestrian {
       }
 
       if (this.ragdollTimer >= this.ragdollDuration) {
-        this.respawn(carPos);
+        if (this.isParty) {
+          this._cleanupRagdollPhysics();
+          this.ragdollGroup.visible = false;
+          this.rig.visible = false;
+          this.inactive = true;
+        } else {
+          this.respawn(carPos);
+        }
       }
       return;
     }
 
-    // AI Walk / Flee update
+    // Special cheerful dance-in-place behavior for Party Deepaks so they stay easy to bump!
+    if (this.isParty && this.partyHome) {
+      this.animTime += dt * 7.5;
+      const angle = this.animTime * 0.25 + this.partyIndex * 2;
+      this.rig.position.set(
+        this.partyHome.x + Math.cos(angle) * 1.6,
+        0.14 + Math.abs(Math.sin(this.animTime * 0.9)) * 0.28,
+        this.partyHome.z + Math.sin(angle) * 1.6
+      );
+      this.rig.rotation.y = Math.atan2(carPos.x - this.rig.position.x, carPos.z - this.rig.position.z);
+
+      const swing = Math.sin(this.animTime);
+      this.parts.leftArm.rotation.x = -2.4 + swing * 0.55;
+      this.parts.rightArm.rotation.x = -2.4 - swing * 0.55;
+      this.parts.leftLeg.rotation.x = swing * 0.4;
+      this.parts.rightLeg.rotation.x = -swing * 0.4;
+      return;
+    }
+
+    // Cheering around the Birthday Cake Stage at Finale!
+    if (this.state === 'cheer' && this.cheerTarget) {
+      const pos = this.rig.position;
+      const dx = this.cheerTarget.x - pos.x;
+      const dz = this.cheerTarget.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 0.45) {
+        const jogSpeed = 4.2;
+        pos.x += (dx / dist) * jogSpeed * dt;
+        pos.z += (dz / dist) * jogSpeed * dt;
+        pos.y = 0.14;
+        this.rig.rotation.y = Math.atan2(dx, dz);
+        this.animTime += dt * 11;
+        const swing = Math.sin(this.animTime);
+        this.parts.leftArm.rotation.x = -2.1 + swing * 0.4;
+        this.parts.rightArm.rotation.x = -2.1 - swing * 0.4;
+        this.parts.leftLeg.rotation.x = swing * 0.65;
+        this.parts.rightLeg.rotation.x = -swing * 0.65;
+      } else {
+        this.animTime += dt * 8.5;
+        pos.y = 0.14 + Math.abs(Math.sin(this.animTime * 0.9)) * 0.34;
+        if (this.cheerCenter) {
+          this.rig.rotation.y = Math.atan2(this.cheerCenter.x - pos.x, this.cheerCenter.z - pos.z);
+        }
+        const swing = Math.sin(this.animTime);
+        this.parts.leftArm.rotation.x = -2.65 + swing * 0.42;
+        this.parts.rightArm.rotation.x = -2.65 - swing * 0.42;
+        this.parts.leftLeg.rotation.x = swing * 0.28;
+        this.parts.rightLeg.rotation.x = -swing * 0.28;
+      }
+      return;
+    }
+
+    // AI Walk / Flee update (forgiving flee radius & relaxed speed)
     const pos = this.rig.position;
     const dxCar = pos.x - carPos.x;
     const dzCar = pos.z - carPos.z;
     const distSq = dxCar * dxCar + dzCar * dzCar;
 
-    const fleeRadius = carSpeed > 4 ? 17 : 9;
+    const fleeRadius = carSpeed > 4 ? 9.5 : 5.5;
     if (distSq < fleeRadius * fleeRadius) {
       this.state = 'flee';
-    } else if (this.state === 'flee' && distSq > 23 * 23) {
+    } else if (this.state === 'flee' && distSq > 15 * 15) {
       this.state = 'walk';
       // Snap target to nearest sidewalk node
       let best = this.sidewalkNodes[0];
@@ -436,27 +600,89 @@ class Pedestrian {
 
 export class PedestrianManager {
   constructor(scene, physicsWorld, worldMaterial, sidewalkNodes, buildingBoxes, count = 42) {
+    this.scene = scene;
+    this.physicsWorld = physicsWorld;
+    this.worldMaterial = worldMaterial;
+    this.sidewalkNodes = sidewalkNodes;
+    this.buildingBoxes = buildingBoxes;
+
     this.pedestrians = [];
     for (let i = 0; i < count; i++) {
       this.pedestrians.push(
         new Pedestrian(scene, physicsWorld, worldMaterial, sidewalkNodes, buildingBoxes)
       );
     }
+    this.partyPedestrians = [];
+  }
+
+  spawnPartyDeepaks(positions) {
+    this.clearPartyDeepaks();
+    positions.forEach((p, idx) => {
+      const partyPed = new Pedestrian(
+        this.scene,
+        this.physicsWorld,
+        this.worldMaterial,
+        this.sidewalkNodes,
+        this.buildingBoxes,
+        {
+          isParty: true,
+          partyIndex: idx,
+          homePos: new THREE.Vector3(p.x, 0.14, p.z),
+        }
+      );
+      this.partyPedestrians.push(partyPed);
+    });
+  }
+
+  clearPartyDeepaks() {
+    for (const ped of this.partyPedestrians) {
+      ped.dispose();
+    }
+    this.partyPedestrians = [];
+  }
+
+  _getNearestFrom(list, carPos) {
+    let best = null;
+    let bestDistSq = Infinity;
+    for (const ped of list) {
+      if (ped.inactive || ped.state === 'ragdoll') continue;
+      const dx = ped.rig.position.x - carPos.x;
+      const dz = ped.rig.position.z - carPos.z;
+      const d = dx * dx + dz * dz;
+      if (d < bestDistSq) {
+        bestDistSq = d;
+        best = ped.rig.position;
+      }
+    }
+    return best;
+  }
+
+  getNearestActivePos(carPos) {
+    return this._getNearestFrom(this.pedestrians, carPos);
+  }
+
+  getNearestPartyPos(carPos) {
+    return this._getNearestFrom(this.partyPedestrians, carPos);
   }
 
   update(dt, carPos, carVel, carQuat, prevCarPos, onHit) {
     const carSpeed = Math.hypot(carVel.x, carVel.z);
 
-    // Build car inverse transform to test tight OBB around car chassis
+    // Build car inverse transform to test generous OBB around car chassis
     const invQuat = carQuat.clone().invert();
     const localPt = new THREE.Vector3();
     const pedPos = new THREE.Vector3();
     const midCarPos = new THREE.Vector3().lerpVectors(prevCarPos, carPos, 0.5);
 
-    for (const ped of this.pedestrians) {
+    const all =
+      this.partyPedestrians.length > 0
+        ? [...this.pedestrians, ...this.partyPedestrians]
+        : this.pedestrians;
+
+    for (const ped of all) {
       ped.update(dt, carPos, carSpeed);
 
-      if (ped.state !== 'ragdoll' && carSpeed >= 2.2) {
+      if (!ped.inactive && ped.state !== 'ragdoll' && carSpeed >= 1.1) {
         ped.getWorldPosition(pedPos);
 
         // Check both current car position and swept midpoint to prevent high-speed tunneling
@@ -465,7 +691,7 @@ export class PedestrianManager {
 
         if (hitCurrent || hitMid) {
           if (ped.triggerHit(carPos, carVel)) {
-            onHit(pedPos.clone(), carSpeed);
+            onHit(pedPos.clone(), carSpeed, ped);
           }
         }
       }
@@ -474,10 +700,39 @@ export class PedestrianManager {
 
   _isInsideCarBox(pedPos, carCenter, invCarQuat, scratch) {
     scratch.copy(pedPos).sub(carCenter).applyQuaternion(invCarQuat);
-    return Math.abs(scratch.x) < 1.3 && Math.abs(scratch.y) < 1.5 && Math.abs(scratch.z) < 2.45;
+    return Math.abs(scratch.x) < 1.75 && Math.abs(scratch.y) < 1.85 && Math.abs(scratch.z) < 2.85;
+  }
+
+  celebrateAroundStage(stagePos, count = 10) {
+    let assigned = 0;
+    for (const ped of this.pedestrians) {
+      if (assigned >= count) break;
+      if (ped.inactive || ped.state === 'ragdoll') continue;
+
+      const angle = (assigned / count) * Math.PI * 2 + 0.25;
+      const rad = 8.4;
+      const tx = stagePos.x + Math.cos(angle) * rad;
+      const tz = stagePos.z + Math.sin(angle) * rad;
+
+      // Bring distant Deepaks closer onto the plaza edge so they arrive promptly
+      const curDist = Math.hypot(ped.rig.position.x - tx, ped.rig.position.z - tz);
+      if (curDist > 26) {
+        ped.rig.position.set(
+          stagePos.x + Math.cos(angle) * 16,
+          0.14,
+          stagePos.z + Math.sin(angle) * 16
+        );
+      }
+
+      ped.state = 'cheer';
+      ped.cheerTarget = new THREE.Vector3(tx, 0.14, tz);
+      ped.cheerCenter = stagePos.clone();
+      assigned++;
+    }
   }
 
   resetAll(carPos) {
+    this.clearPartyDeepaks();
     for (const ped of this.pedestrians) {
       ped.respawn(carPos);
     }
