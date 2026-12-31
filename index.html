@@ -127,8 +127,9 @@
             <div class="stat-label">💥 BUMPS</div>
             <div id="hud-hits" class="stat-value">0</div>
           </div>
+          <button id="btn-map-toggle" class="icon-btn map-toggle-btn hidden" title="Toggle Map">🗺️</button>
           <button id="btn-scrapbook" class="pill-btn scrapbook-btn hidden" title="Open Scrapbook (J)">📖 <span class="btn-txt">Notes</span></button>
-          <button id="btn-open-card" class="pill-btn hidden" title="Open Birthday Card">💌 Card</button>
+          <button id="btn-open-card" class="pill-btn hidden" title="Open Birthday Card">💌 <span class="btn-txt">Card</span></button>
           <button id="btn-mute" class="icon-btn" title="Toggle Sound (M)">🔊</button>
         </div>
 
@@ -143,8 +144,9 @@
         </div>
 
         <div class="hud-bottom-left">
-          <div class="minimap-card">
-            <canvas id="minimap" width="132" height="132"></canvas>
+          <div id="minimap-card" class="minimap-card">
+            <canvas id="minimap" width="164" height="164"></canvas>
+            <span class="minimap-close-hint">Tap to close</span>
           </div>
         </div>
 

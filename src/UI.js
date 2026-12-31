@@ -79,6 +79,8 @@ export class UI {
 
     // Stamp bar, Interact Prompt, Reveal & Scrapbook elements
     this.stampBarEl = document.getElementById('stamp-bar');
+    this.mapToggleBtn = document.getElementById('btn-map-toggle');
+    this.minimapCardEl = document.getElementById('minimap-card');
     this.scrapbookBtn = document.getElementById('btn-scrapbook');
     this.interactPromptEl = document.getElementById('interact-prompt');
     this.interactTextEl = document.getElementById('interact-text');
@@ -138,6 +140,22 @@ export class UI {
     this.revealObjectBtn.addEventListener('click', () => this._handleRevealObjectTap());
     this.revealContinueBtn.addEventListener('click', () => onRevealContinue?.());
     this.scrapbookBtn.addEventListener('click', () => onOpenScrapbook?.());
+    if (this.mapToggleBtn) {
+      this.mapToggleBtn.addEventListener('click', () => this.toggleMobileMap());
+    }
+    if (this.minimapCardEl) {
+      this.minimapCardEl.addEventListener('click', () => {
+        if (document.body.classList.contains('mobile-map-open')) {
+          this.setMobileMapOpen(false);
+        }
+      });
+    }
+    if (this.storyToastEl) {
+      this.storyToastEl.addEventListener('click', () => {
+        this.storyToastEl.classList.add('hidden');
+        if (this.toastTimerId) window.clearTimeout(this.toastTimerId);
+      });
+    }
     document.getElementById('btn-scrapbook-close').addEventListener('click', () => onCloseScrapbook?.());
     document.getElementById('btn-finale-scrapbook').addEventListener('click', () => onOpenScrapbook?.());
     document.getElementById('btn-finale-cruise').addEventListener('click', onFinaleCruise);
@@ -187,7 +205,20 @@ export class UI {
     this.interactPromptEl.classList.add('hidden');
     this.finaleEl.classList.add('hidden');
     this.hudEl.classList.add('hidden');
+    this.setMobileMapOpen(false);
+    document.body.classList.remove('mode-story', 'mode-arcade', 'mode-free-birthday');
     this.clearPopups();
+  }
+
+  setMobileMapOpen(open) {
+    document.body.classList.toggle('mobile-map-open', Boolean(open));
+    if (this.mapToggleBtn) {
+      this.mapToggleBtn.classList.toggle('is-active', Boolean(open));
+    }
+  }
+
+  toggleMobileMap() {
+    this.setMobileMapOpen(!document.body.classList.contains('mobile-map-open'));
   }
 
   showHUD(mode = 'story') {
@@ -195,6 +226,12 @@ export class UI {
     this.gameOverEl.classList.add('hidden');
     this.finaleEl.classList.add('hidden');
     this.hudEl.classList.remove('hidden');
+
+    document.body.classList.remove('mode-story', 'mode-arcade', 'mode-free-birthday');
+    document.body.classList.add(
+      mode === 'arcade' ? 'mode-arcade' : mode === 'free_birthday' ? 'mode-free-birthday' : 'mode-story'
+    );
+    this.setMobileMapOpen(false);
 
     const isArcade = mode === 'arcade';
     const isStory = mode === 'story';
@@ -205,6 +242,7 @@ export class UI {
     this.compassPillEl.classList.toggle('hidden', !isStory);
     this.stampBarEl.classList.toggle('hidden', !(isStory || isFreeBirthday));
     this.scrapbookBtn.classList.toggle('hidden', !(isStory || isFreeBirthday));
+    if (this.mapToggleBtn) this.mapToggleBtn.classList.remove('hidden');
     this.openCardBtn.classList.toggle('hidden', !isFreeBirthday);
     if (!isStory) {
       this.interactPromptEl.classList.add('hidden');
@@ -218,6 +256,7 @@ export class UI {
     this.modalTextEl.textContent = text;
     this.modalTipEl.textContent = tip;
     this.modalContinueBtn.textContent = buttonText || "LET'S DRIVE! →";
+    this.setMobileMapOpen(false);
     this.storyModalEl.classList.remove('hidden');
   }
 
@@ -318,6 +357,7 @@ export class UI {
     this.revealStepChoiceEl.classList.remove('hidden');
     this.revealStepActionEl.classList.add('hidden');
     this.revealStepNoteEl.classList.add('hidden');
+    this.setMobileMapOpen(false);
     this.revealModalEl.classList.remove('hidden');
   }
 
@@ -404,6 +444,7 @@ export class UI {
     }
 
     this.scrapbookListEl.innerHTML = stampsHtml + giftsHtml;
+    this.setMobileMapOpen(false);
     this.scrapbookModalEl.classList.remove('hidden');
   }
 
